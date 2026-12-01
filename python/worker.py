@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -22,8 +23,10 @@ MAX_MESSAGE = 1024 * 1024
 MAX_FIELDS = 64
 MAX_PLAINTEXT = 64 * 1024
 RSA_SPECS = {"RSA_2048", "RSA_3072", "RSA_4096"}
+ENVELOPE_FORMAT = "aws-encryption-sdk"
 CLIENT = aws_encryption_sdk.EncryptionSDKClient(
     commitment_policy=CommitmentPolicy.REQUIRE_ENCRYPT_REQUIRE_DECRYPT,
+    max_encrypted_data_keys=1,
 )
 
 
@@ -41,6 +44,23 @@ def checked_context(value):
     ):
         raise ValueError("invalid encryption context")
     return value
+
+
+def fingerprint(public_key):
+    if not isinstance(public_key, rsa.RSAPublicKey) or public_key.key_size not in (2048, 3072, 4096):
+        raise ValueError("unsupported RSA key")
+    der = public_key.public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return hashlib.sha256(der).hexdigest()
+
+
+def checked_fields(fields):
+    if not isinstance(fields, dict) or not 1 <= len(fields) <= MAX_FIELDS:
+        raise ValueError("expected selected fields")
+    if any(not valid_text(name, 256) or not isinstance(value, str) for name, value in fields.items()):
+        raise ValueError("expected string fields")
+    return fields
 
 
 class KmsClient:
@@ -135,25 +155,22 @@ class Cryptographer:
             raise ValueError("invalid public key")
         return self.materials(serialization.load_pem_public_key(pem))
 
-    def materials(self, public_key, kms=None):
-        if not isinstance(public_key, rsa.RSAPublicKey) or public_key.key_size not in (2048, 3072, 4096):
-            raise ValueError("unsupported RSA key")
-        der = public_key.public_bytes(
-            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo,
-        )
-        key_id = hashlib.sha256(der).hexdigest()
-        key_name = self.name or key_id
-        key = RawMasterKey(config=RawMasterKeyConfig(
+    def master_key(self, key_name, pem, key_type):
+        return RawMasterKey(config=RawMasterKeyConfig(
             provider_id=self.namespace,
             key_id=key_name.encode("utf-8"),
             wrapping_key=WrappingKey(
                 wrapping_algorithm=WrappingAlgorithm.RSA_OAEP_SHA256_MGF1,
-                wrapping_key=public_key.public_bytes(
-                    serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo,
-                ),
-                wrapping_key_type=EncryptionKeyType.PUBLIC,
+                wrapping_key=pem,
+                wrapping_key_type=key_type,
             ),
         ))
+
+    def materials(self, public_key, kms=None):
+        key_id = fingerprint(public_key)
+        key_name = self.name or key_id
+        pem = public_key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        key = self.master_key(key_name, pem, EncryptionKeyType.PUBLIC)
         metadata = {"keyId": key_id, "keyNamespace": self.namespace, "keyName": key_name}
         if kms is not None:
             metadata["kms"] = kms
@@ -181,11 +198,7 @@ class Cryptographer:
         return self.active
 
     def encrypt(self, fields):
-        if not isinstance(fields, dict) or not 1 <= len(fields) <= MAX_FIELDS:
-            raise ValueError("expected selected fields")
-        if any(not valid_text(name, 256) or not isinstance(value, str) for name, value in fields.items()):
-            raise ValueError("expected string fields")
-        encoded = {name: value.encode("utf-8") for name, value in fields.items()}
+        encoded = {name: value.encode("utf-8") for name, value in checked_fields(fields).items()}
         if sum(map(len, encoded.values())) > MAX_PLAINTEXT:
             raise ValueError("too much plaintext")
         master_key, metadata = self.active_key()
@@ -195,7 +208,52 @@ class Cryptographer:
                 source=value, key_provider=master_key, encryption_context=self.context,
             )
             ciphertext[name] = b64(envelope)
-        return {"format": "aws-encryption-sdk", **metadata, "fields": ciphertext}
+        return {"format": ENVELOPE_FORMAT, **metadata, "fields": ciphertext}
+
+    def decrypt(self, envelope):
+        if self.provider != "aws_kms" or envelope.get("format") != ENVELOPE_FORMAT:
+            raise ValueError("expected a KMS envelope")
+        key_id = envelope["keyId"]
+        key_name = envelope["keyName"]
+        if (not isinstance(key_id, str) or not re.fullmatch(r"[a-f0-9]{64}", key_id)
+                or envelope.get("keyNamespace") != self.namespace or key_name != (self.name or key_id)):
+            raise ValueError("unexpected envelope key identity")
+        kms = envelope["kms"]
+        if not isinstance(kms, dict) or not valid_text(kms.get("keyId")):
+            raise ValueError("invalid KMS metadata")
+        kms_context = checked_context(kms["encryptionContext"])
+        if kms_context != self.kms_context:
+            raise ValueError("unexpected KMS context")
+        wrapped = base64.b64decode(kms["wrappedPrivateKey"], validate=True)
+        if not 1 <= len(wrapped) <= 6144:
+            raise ValueError("invalid wrapped private key")
+        ciphertext = {name: base64.b64decode(value, validate=True)
+                      for name, value in checked_fields(envelope["fields"]).items()}
+        if any(not value for value in ciphertext.values()):
+            raise ValueError("invalid field ciphertext")
+
+        response = self.kms.client().decrypt(
+            KeyId=self.kms_key_id, CiphertextBlob=wrapped, EncryptionContext=kms_context,
+        )
+        if response["KeyId"] != kms["keyId"]:
+            raise ValueError("unexpected KMS key identity")
+        private = serialization.load_der_private_key(response["Plaintext"], password=None)
+        if not isinstance(private, rsa.RSAPrivateKey) or fingerprint(private.public_key()) != key_id:
+            raise ValueError("unexpected RSA key")
+        pem = private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                    serialization.NoEncryption())
+        master_key = self.master_key(key_name, pem, EncryptionKeyType.PRIVATE)
+        fields = {}
+        size = 0
+        for name, value in ciphertext.items():
+            plaintext, header = CLIENT.decrypt(source=value, key_provider=master_key)
+            context = dict(header.encryption_context)
+            context.pop("aws-crypto-public-key", None)  # AWS Encryption SDK signing metadata.
+            size += len(plaintext)
+            if context != self.context or size > MAX_PLAINTEXT:
+                raise ValueError("unexpected message context or size")
+            fields[name] = plaintext.decode("utf-8")
+        return fields
 
 
 def read_message():
@@ -234,7 +292,12 @@ def main():
         if request is None:
             return
         try:
-            result = cryptographer.encrypt(request)
+            if request["operation"] == "encrypt":
+                result = cryptographer.encrypt(request["payload"])
+            elif request["operation"] == "decrypt":
+                result = cryptographer.decrypt(request["payload"])
+            else:
+                raise ValueError("unknown operation")
         except Exception:
             # The worker protocol and diagnostics never echo fields or SDK errors.
             reply({"ok": False})

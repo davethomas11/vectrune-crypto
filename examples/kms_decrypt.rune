@@ -1,0 +1,20 @@
+import "pkg:crypto"
+
+@App
+name = Local AWS KMS envelope reader
+type = REST
+host = 127.0.0.1
+port = 3015
+
+@Cryptographer/consumer
+provider = aws_kms
+python = $VECTRUNE_CRYPTO_PYTHON$
+kms_key_id = $VECTRUNE_CRYPTO_KMS_KEY$
+aws_region = $AWS_REGION$
+
+# Run this loopback route only in an isolated demo. Use the action inside a trusted consumer.
+@Route/POST /open
+run:
+    envelope = parse-json body
+    fields = crypto.decrypt consumer envelope
+    respond 200 fields

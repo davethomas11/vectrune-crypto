@@ -5,6 +5,10 @@ the same `crypto.encrypt` command with a local RSA public key or an
 AWS KMS-backed RSA data key pair. Both providers use the AWS Encryption SDK
 envelope format.
 
+The unreleased development version adds native fingerprints, random tokens,
+HMAC and AWS KMS envelope decryption. Use a matching development source
+revision and native library to try those features.
+
 [Usage guide](https://davethomas11.github.io/vectrune-crypto/) ·
 [Release downloads](https://github.com/davethomas11/vectrune-crypto/releases)
 
@@ -29,6 +33,35 @@ Use `libvectrune_crypto.so` on Linux. Approval is project-scoped. Confirm that
 you trust the matching library and Python environment. For script-driven
 approval pass the reviewed library digest with `--sha256`. The package
 never installs Python packages or fetches code during a request.
+
+## Native primitives (development)
+
+Declare an empty `@Crypto/tools` section for fingerprints and tokens. An
+HMAC binding loads a secret file once when the app starts. The file contains
+16–1024 raw bytes, including any trailing newline. Generate a 32-byte key
+with `openssl rand -out hmac.key 32` and make it readable only by the app
+account. Restart the app after replacing it. These operations run without
+Python or AWS credentials.
+
+```rune
+@Crypto/tools
+
+@Crypto/signingKey
+key_file = $VECTRUNE_CRYPTO_HMAC_KEY$
+
+# Inside a route run block:
+digest = crypto.sha256 tools message
+size = 32
+token = crypto.random_token tools size
+tag = crypto.hmac_sha256 signingKey message
+proof = { message: message, tag: suppliedTag }
+valid = crypto.verify_hmac_sha256 signingKey proof
+```
+
+SHA-256 and HMAC return lowercase hex for the exact UTF-8 string. HMAC
+verification returns `false` for a mismatch or malformed hex tag. The token
+size is an integer from 16 to 256 bytes of OS randomness, returned as unpadded
+base64url. [Try the loopback example](examples/primitives.rune).
 
 ## Local provider
 
@@ -105,6 +138,27 @@ receives plaintext private key bytes. `encryption_context` controls
 message metadata, while `kms_encryption_context` controls the wrapping of
 the generated private key. Context values are visible metadata.
 
+### Decrypt with AWS KMS (development)
+
+Pass the complete envelope into `crypto.decrypt` on an `aws_kms` binding.
+It returns the original field map. Configure your consumer with the KMS
+wrapping key, the producer's `key_namespace` and `key_name` if customized,
+and the same `encryption_context` and `kms_encryption_context`. Keep those
+settings alongside historical records if the producer configuration changes.
+
+```rune
+fields = crypto.decrypt consumer envelope
+```
+
+The consumer identity needs `kms:Decrypt` on the configured wrapping key.
+KMS unwraps the private key once per call. The Python worker checks the
+key fingerprint and authenticates each field with the Encryption SDK before
+returning any plaintext. A deployment can grant generation permission to
+the producer and decryption permission to a separate consumer identity.
+The existing envelope authenticates each field's ciphertext. Keep the outer
+record, including the field names, in a trusted or separately authenticated
+channel. The [loopback example](examples/kms_decrypt.rune) is for isolated demos.
+
 Workers handle up to 64 string fields or 64 KiB of UTF-8 plaintext per
 call. A rejected operation returns a failed native outcome (HTTP 503 in
 REST). A timeout or broken worker fails subsequent requests for that
@@ -126,6 +180,7 @@ VECTRUNE_CRYPTO_JAVA_CLASSPATH="$(cat tests/java/target/classpath.txt)" \
 
 Tests create synthetic keys and exercise both providers through the native
 ABI. The KMS test uses a loopback AWS API fixture and synthetic credentials.
-The Java test decrypts provider output using the AWS Encryption SDK. This
+The Java test decrypts provider output using the AWS Encryption SDK and
+generates an HMAC tag for native verification. This
 suite requires no AWS account. See [catalog submission](docs/catalog.md)
 for the first-listing checklist.

@@ -1,0 +1,27 @@
+import "pkg:crypto"
+
+@App
+name = Synthetic crypto primitives
+type = REST
+host = 127.0.0.1
+port = 3014
+
+@Crypto/tools
+
+@Crypto/signingKey
+key_file = $VECTRUNE_CRYPTO_HMAC_KEY$
+
+@Schema/Proof
+message = string
+tag = string
+
+@Route/POST /check
+expect = Proof
+run:
+    verify body as Proof into proof
+    digest = crypto.sha256 tools proof.message
+    size = 32
+    token = crypto.random_token tools size
+    valid = crypto.verify_hmac_sha256 signingKey proof
+    result = { digest: digest, token: token, valid: valid }
+    respond 200 result

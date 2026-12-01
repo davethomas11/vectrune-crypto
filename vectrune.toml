@@ -3,7 +3,7 @@ version = 1
 [package]
 name = "vectrune-crypto"
 version = "0.1.1"
-description = "Encrypt selected fields with local and AWS KMS-backed providers"
+description = "Field encryption, AWS KMS decryption, fingerprints, secure tokens, and HMAC"
 license = "MIT"
 repository = "https://github.com/davethomas11/vectrune-crypto"
 readme = "README.md"
@@ -16,7 +16,8 @@ app_types = ["REST"]
 
 [native]
 owner = "crypto"
-actions = ["crypto.encrypt"]
+actions = ["crypto.encrypt", "crypto.decrypt", "crypto.sha256", "crypto.random_token", "crypto.hmac_sha256", "crypto.verify_hmac_sha256"]
 
 [native.sections]
 Cryptographer = "cryptographer"
+Crypto = "crypto"

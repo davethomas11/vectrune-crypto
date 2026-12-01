@@ -1,4 +1,6 @@
-//! Vectrune native ABI for a local Python field-encryption worker.
+//! Vectrune native ABI for cryptographic operations and field encryption.
+
+mod primitives;
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -16,6 +18,14 @@ use std::{
 const MAX_FRAME: usize = 1024 * 1024;
 const ABI_INPUT_LIMIT: usize = 8 * MAX_FRAME;
 const WORKER: &str = include_str!("../python/worker.py");
+const ACTIONS: &[&str] = &[
+    "crypto.encrypt",
+    "crypto.decrypt",
+    "crypto.sha256",
+    "crypto.random_token",
+    "crypto.hmac_sha256",
+    "crypto.verify_hmac_sha256",
+];
 
 #[repr(C)]
 pub struct Buffer {
@@ -27,6 +37,7 @@ pub struct Buffer {
 #[serde(deny_unknown_fields)]
 struct Config {
     cryptographer: Option<Map<String, Value>>,
+    crypto: Option<primitives::Settings>,
 }
 
 #[derive(Deserialize)]
@@ -51,9 +62,10 @@ struct Reply {
     result: Option<Value>,
 }
 
-#[derive(Default)]
-struct Instance {
-    worker: Option<Worker>,
+enum Instance {
+    Discovery,
+    Cryptographer(Option<Worker>),
+    Crypto(primitives::Primitives),
 }
 
 enum ExchangeError {
@@ -171,47 +183,70 @@ impl Drop for Worker {
 }
 
 impl Instance {
+    fn create(config: Config) -> Result<Self, ()> {
+        match (config.cryptographer, config.crypto) {
+            (None, None) => Ok(Self::Discovery),
+            (Some(settings), None) => Ok(Self::Cryptographer(Some(Worker::start(settings)?))),
+            (None, Some(settings)) => Ok(Self::Crypto(primitives::Primitives::new(settings)?)),
+            (Some(_), Some(_)) => Err(()),
+        }
+    }
+
+    fn execute(&mut self, execution: Execution) -> Option<Value> {
+        let action = execution.action.as_str();
+        if !ACTIONS.contains(&action) {
+            return None;
+        }
+        let result = match self {
+            Self::Crypto(primitives) => primitives.execute(action, &execution.input),
+            Self::Cryptographer(worker) => {
+                let operation = match action {
+                    "crypto.encrypt" => "encrypt",
+                    "crypto.decrypt" => "decrypt",
+                    _ => return Some(json!({"outcome": "failed"})),
+                };
+                if !execution.input.is_object() {
+                    return Some(json!({"outcome": "failed"}));
+                }
+                let input = json!({"operation": operation, "payload": execution.input});
+                match worker.as_ref().map(|worker| worker.exchange(&input)) {
+                    Some(Ok(Reply {
+                        ok: true,
+                        result: Some(result),
+                    })) if result.is_object() => Some(result),
+                    None
+                    | Some(
+                        Ok(Reply {
+                            ok: false,
+                            result: None,
+                        })
+                        | Err(ExchangeError::InvalidRequest),
+                    ) => None,
+                    _ => {
+                        // A timeout or protocol failure invalidates the worker.
+                        *worker = None;
+                        None
+                    }
+                }
+            }
+            Self::Discovery => None,
+        };
+        Some(match result {
+            Some(result) => json!({"outcome": "acknowledged", "result": result}),
+            None => json!({"outcome": "failed"}),
+        })
+    }
+
     fn invoke(&mut self, request: Request) -> Option<Value> {
         if request.version != 1 {
             return None;
         }
         match request.action.as_str() {
             "extension.describe" if request.input.is_null() => Some(json!({
-                "version": 1, "owner": "crypto", "sections": ["Cryptographer"],
-                "actions": ["crypto.encrypt"], "execution": 1
+                "version": 1, "owner": "crypto", "sections": ["Cryptographer", "Crypto"],
+                "actions": ACTIONS, "execution": 1
             })),
-            "extension.execute" => {
-                let execution: Execution = serde_json::from_value(request.input).ok()?;
-                if execution.action != "crypto.encrypt" {
-                    return None;
-                }
-                let failed = json!({"outcome": "failed"});
-                if !execution.input.is_object() {
-                    return Some(failed);
-                }
-                let Some(worker) = &self.worker else {
-                    return Some(failed);
-                };
-                let result = match worker.exchange(&execution.input) {
-                    Ok(Reply {
-                        ok: true,
-                        result: Some(result),
-                    }) if result.is_object() => {
-                        json!({"outcome": "acknowledged", "result": result})
-                    }
-                    Ok(Reply {
-                        ok: false,
-                        result: None,
-                    })
-                    | Err(ExchangeError::InvalidRequest) => failed,
-                    _ => {
-                        // A timeout or protocol failure invalidates the worker.
-                        self.worker = None;
-                        failed
-                    }
-                };
-                Some(result)
-            }
+            "extension.execute" => self.execute(serde_json::from_value(request.input).ok()?),
             _ => None,
         }
     }
@@ -253,8 +288,7 @@ pub unsafe extern "C" fn vectrune_extension_create(
     *instance = ptr::null_mut();
     match catch_unwind(|| {
         let config: Config = serde_json::from_slice(input(data, len)?).ok()?;
-        let worker = config.cryptographer.map(Worker::start).transpose().ok()?;
-        Some(Instance { worker })
+        Instance::create(config).ok()
     }) {
         Ok(Some(value)) => {
             *instance = Box::into_raw(Box::new(value)).cast();
@@ -264,7 +298,7 @@ pub unsafe extern "C" fn vectrune_extension_create(
         _ => {
             reply(
                 out,
-                json!({"error":"invalid cryptographer configuration or unavailable Python worker"}),
+                json!({"error":"invalid crypto configuration, key file, or Python worker"}),
             );
             1
         }

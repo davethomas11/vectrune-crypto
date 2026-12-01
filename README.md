@@ -5,9 +5,8 @@ the same `crypto.encrypt` command with a local RSA public key or an
 AWS KMS-backed RSA data key pair. Both providers use the AWS Encryption SDK
 envelope format.
 
-The unreleased development version adds native fingerprints, random tokens,
-HMAC and AWS KMS envelope decryption. Use a matching development source
-revision and native library to try those features.
+The add-on also provides native SHA-256 fingerprints, secure random tokens,
+HMAC-SHA256, and AWS KMS envelope decryption.
 
 [Usage guide](https://davethomas11.github.io/vectrune-crypto/) ·
 [Release downloads](https://github.com/davethomas11/vectrune-crypto/releases)
@@ -15,16 +14,17 @@ revision and native library to try those features.
 ## Install
 
 Use Vectrune 0.3.14 or newer on macOS or Linux. Download the release archive
-for your platform, verify its SHA-256 checksum, and extract it. Create a
-Python 3.11+ virtual environment and install the archive's requirements.
-The native library embeds its Python worker. The `python` setting selects
-an interpreter with the required dependencies.
+for your platform, verify its SHA-256 checksum, and extract it. Field
+encryption and decryption use a Python 3.11+ virtual environment with the
+archive's requirements. The `python` setting selects that interpreter.
+The native primitives skip the Python setup. On Intel macOS, installing
+`cryptography` requires its [source build prerequisites](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos).
 
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -r /path/to/release/requirements.txt
 
-vectrune deps add https://github.com/davethomas11/vectrune-crypto.git --name crypto --tag v0.1.1
+vectrune deps add https://github.com/davethomas11/vectrune-crypto.git --name crypto --tag v0.2.0
 vectrune deps update
 vectrune native approve crypto /path/to/release/libvectrune_crypto.dylib
 ```
@@ -34,7 +34,7 @@ you trust the matching library and Python environment. For script-driven
 approval pass the reviewed library digest with `--sha256`. The package
 never installs Python packages or fetches code during a request.
 
-## Native primitives (development)
+## Native primitives
 
 Declare an empty `@Crypto/tools` section for fingerprints and tokens. An
 HMAC binding loads a secret file once when the app starts. The file contains
@@ -138,7 +138,7 @@ receives plaintext private key bytes. `encryption_context` controls
 message metadata, while `kms_encryption_context` controls the wrapping of
 the generated private key. Context values are visible metadata.
 
-### Decrypt with AWS KMS (development)
+### Decrypt with AWS KMS
 
 Pass the complete envelope into `crypto.decrypt` on an `aws_kms` binding.
 It returns the original field map. Configure your consumer with the KMS
@@ -181,6 +181,6 @@ VECTRUNE_CRYPTO_JAVA_CLASSPATH="$(cat tests/java/target/classpath.txt)" \
 Tests create synthetic keys and exercise both providers through the native
 ABI. The KMS test uses a loopback AWS API fixture and synthetic credentials.
 The Java test decrypts provider output using the AWS Encryption SDK and
-generates an HMAC tag for native verification. This
-suite requires no AWS account. See [catalog submission](docs/catalog.md)
+generates an HMAC tag for native verification. The suite requires no AWS
+account. See [catalog submission](docs/catalog.md)
 for the first-listing checklist.

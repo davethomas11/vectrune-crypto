@@ -32,7 +32,11 @@ def main():
     print(json.dumps({
         "id": "crypto",
         "name": "Vectrune Crypto",
-        "summary": "Encrypt selected fields in native Rune REST apps using local RSA keys or an AWS KMS-backed provider.",
+        "summary": "Encrypt selected fields with local RSA or AWS KMS, decrypt KMS envelopes, and use SHA-256, secure tokens, and HMAC in native Rune REST apps.",
+        "translations": {
+            "es": "Cifra campos seleccionados con RSA local o AWS KMS, descifra sobres de KMS y usa SHA-256, tokens seguros y HMAC en apps REST nativas de Rune.",
+            "fr": "Chiffrez des champs sélectionnés avec RSA local ou AWS KMS, déchiffrez les enveloppes KMS et utilisez SHA-256, des jetons sécurisés et HMAC dans les applications REST Rune natives.",
+        },
         "kind": "native",
         "git": f"{repository}.git",
         "homepage": repository,

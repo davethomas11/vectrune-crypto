@@ -15,7 +15,7 @@ style = usage
 view:
     main:
         h1 "Vectrune Crypto"
-        p "Encrypt selected string fields with a local RSA public key or an AWS KMS-backed provider."
+        p "Encrypt and decrypt selected fields, fingerprint text, generate tokens, and verify HMAC tags in native Rune apps."
         nav aria-label="Project links":
             a href=https://github.com/davethomas11/vectrune-crypto/releases "Release downloads"
             a href=https://github.com/davethomas11/vectrune-crypto#readme "Setup and configuration"
@@ -24,7 +24,7 @@ view:
             h2 "Install and approve"
             p "Use Vectrune 0.3.14 or newer on macOS or Linux. For field encryption and decryption, install the release requirements in a Python 3.11+ virtual environment and configure its interpreter."
             pre:
-                code "vectrune deps add https://github.com/davethomas11/vectrune-crypto.git --name crypto --tag v0.1.1"
+                code "vectrune deps add https://github.com/davethomas11/vectrune-crypto.git --name crypto --tag v0.2.0"
                 code "vectrune deps update"
                 code "vectrune native approve crypto LIBRARY"
         section:
@@ -42,7 +42,7 @@ view:
                 code "envelope = crypto.encrypt samples selected"
             p "Pass an object of strings. The result includes base64-encoded AWS Encryption SDK envelopes and the key metadata needed to decrypt them."
         section:
-            h2 "Native primitives in development"
+            h2 "Native primitives"
             p "These actions run without Python. Use @Crypto/tools for fingerprints and tokens. Use a named @Crypto binding with a key_file for HMAC."
             pre:
                 code "digest = crypto.sha256 tools message"
@@ -51,7 +51,7 @@ view:
                 code "valid = crypto.verify_hmac_sha256 signingKey proof"
             p "Pass { message, tag } for verification. The action returns a boolean."
         section:
-            h2 "AWS KMS decryption in development"
+            h2 "AWS KMS decryption"
             pre:
                 code "fields = crypto.decrypt consumer envelope"
             p "Use an aws_kms binding and pass the full envelope. The consumer needs kms:Decrypt on its configured wrapping key and the same key labels and encryption contexts as the producer."

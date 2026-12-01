@@ -184,6 +184,8 @@ class Interop(unittest.TestCase):
             with self.abi.create({"provider": "local", "public_key_file": str(pem),
                                   "encryption_context": CONTEXT}) as instance:
                 self.assertEqual(self.abi.encrypt(instance, {"invalid": 1}), {"outcome": "failed"})
+                oversized = {"note": "x" * (1024 * 1024)}
+                self.assertEqual(self.abi.encrypt(instance, oversized), {"outcome": "failed"})
                 result = self.abi.encrypt(instance, FIELDS)
                 self.assertEqual(result["outcome"], "acknowledged")
                 first = result["result"]

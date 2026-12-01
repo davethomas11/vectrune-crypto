@@ -24,7 +24,7 @@ view:
             h2 "Install and approve"
             p "Use Vectrune 0.3.14 or newer on macOS or Linux. Install the release requirements in a Python 3.11+ virtual environment and select its interpreter in your Rune configuration."
             pre:
-                code "vectrune deps add https://github.com/davethomas11/vectrune-crypto.git --name crypto --tag v0.1.0"
+                code "vectrune deps add https://github.com/davethomas11/vectrune-crypto.git --name crypto --tag v0.1.1"
                 code "vectrune deps update"
                 code "vectrune native approve crypto LIBRARY"
         section:

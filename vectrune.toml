@@ -2,7 +2,7 @@ version = 1
 
 [package]
 name = "vectrune-crypto"
-version = "0.1.0"
+version = "0.1.1"
 description = "Encrypt selected fields with local and AWS KMS-backed providers"
 license = "MIT"
 repository = "https://github.com/davethomas11/vectrune-crypto"

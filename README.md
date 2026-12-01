@@ -20,7 +20,7 @@ an interpreter with the required dependencies.
 python3 -m venv .venv
 .venv/bin/python -m pip install -r /path/to/release/requirements.txt
 
-vectrune deps add https://github.com/davethomas11/vectrune-crypto.git --name crypto --tag v0.1.0
+vectrune deps add https://github.com/davethomas11/vectrune-crypto.git --name crypto --tag v0.1.1
 vectrune deps update
 vectrune native approve crypto /path/to/release/libvectrune_crypto.dylib
 ```

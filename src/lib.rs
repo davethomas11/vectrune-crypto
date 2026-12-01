@@ -56,6 +56,11 @@ struct Instance {
     worker: Option<Worker>,
 }
 
+enum ExchangeError {
+    InvalidRequest,
+    Unavailable,
+}
+
 struct Worker {
     child: Child,
     input: Option<mpsc::Sender<Vec<u8>>>,
@@ -130,7 +135,7 @@ impl Worker {
             io: Some(io),
             timeout: Duration::from_millis(timeout_ms),
         };
-        let init = worker.exchange(&Value::Object(settings))?;
+        let init = worker.exchange(&Value::Object(settings)).map_err(|_| ())?;
         if init.ok && init.result.is_none() {
             Ok(worker)
         } else {
@@ -138,13 +143,19 @@ impl Worker {
         }
     }
 
-    fn exchange(&self, request: &Value) -> Result<Reply, ()> {
-        let bytes = serde_json::to_vec(request).map_err(|_| ())?;
+    fn exchange(&self, request: &Value) -> Result<Reply, ExchangeError> {
+        let bytes = serde_json::to_vec(request).map_err(|_| ExchangeError::InvalidRequest)?;
         if bytes.len() >= MAX_FRAME {
-            return Err(());
+            return Err(ExchangeError::InvalidRequest);
         }
-        self.input.as_ref().ok_or(())?.send(bytes).map_err(|_| ())?;
-        self.output.recv_timeout(self.timeout).map_err(|_| ())
+        self.input
+            .as_ref()
+            .ok_or(ExchangeError::Unavailable)?
+            .send(bytes)
+            .map_err(|_| ExchangeError::Unavailable)?;
+        self.output
+            .recv_timeout(self.timeout)
+            .map_err(|_| ExchangeError::Unavailable)
     }
 }
 
@@ -191,7 +202,8 @@ impl Instance {
                     Ok(Reply {
                         ok: false,
                         result: None,
-                    }) => failed,
+                    })
+                    | Err(ExchangeError::InvalidRequest) => failed,
                     _ => {
                         // A timeout or protocol failure invalidates the worker.
                         self.worker = None;

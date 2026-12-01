@@ -1,0 +1,42 @@
+name: Publish usage guide
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: usage-guide
+  cancel-in-progress: true
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Vectrune
+        run: bash scripts/install_ci_vectrune.sh
+      - name: Render the Rune usage guide
+        run: |
+          mkdir -p _site
+          vectrune docs/usage.rune -o html > _site/index.html
+          grep -q '<h1>Vectrune Crypto</h1>' _site/index.html
+          touch _site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+  deploy:
+    needs: render
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

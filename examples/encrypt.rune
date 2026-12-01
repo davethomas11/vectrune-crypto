@@ -1,0 +1,25 @@
+import "pkg:crypto"
+
+@App
+name = Synthetic field encryption
+type = REST
+host = 127.0.0.1
+port = 3013
+
+@Cryptographer/samples
+provider = local
+python = $VECTRUNE_CRYPTO_PYTHON$
+public_key_file = $VECTRUNE_CRYPTO_PUBLIC_KEY$
+encryption_context = {"purpose":"example"}
+
+@Schema/Sample
+label = string
+note = string
+
+@Route/POST /seal
+expect = Sample
+run:
+    verify body as Sample into sample
+    selected = { label: sample.label, note: sample.note }
+    envelope = crypto.encrypt samples selected
+    respond 200 envelope

@@ -1,0 +1,10 @@
+/target/
+/dist/
+/.venv/
+/.vectrune/
+/.vectrune-site/
+/vectrune.lock
+__pycache__/
+*.pem
+*.p12
+/tests/java/target/
